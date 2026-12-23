@@ -1,0 +1,31 @@
+[project]
+name = "voice-agent"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "dizione",
+    "fastembed>=0.9.1",
+    "livekit-agents[groq,openai,silero,turn-detector]~=1.8",
+    "num2words>=0.5.14",
+    "onnxruntime>=1.32.0",
+    "python-dotenv>=1.2.4",
+    "qdrant-client>=1.20.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: calls Groq/LiveKit APIs (run with LIVE=1 pytest -m live)"]
+addopts = "-m 'not live'"
+pythonpath = ["."]
+
+[tool.uv.sources]
+dizione = { git = "https://github.com/n4ze3m/dizione" }

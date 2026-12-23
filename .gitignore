@@ -1,0 +1,11 @@
+.env.local
+.venv/
+__pycache__/
+data/*.db
+models/
+
+# runtime artifacts (call transcripts, logs, usage, local tool caches)
+data/
+.code-review-graph/
+.pytest_cache/
+.ruff_cache/

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kgen Voice Agent</title>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.23.0/dist/livekit-client.umd.js"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#15181d; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb;
+          --user:#e8efff; --agent:#fff; --danger:#dc2626; --ok:#16a34a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --card:#171a21; --ink:#e7e9ee; --muted:#8b93a1; --line:#262b35; --accent:#60a5fa;
+            --user:#1d2a44; --agent:#171a21; --danger:#f87171; --ok:#4ade80; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; }
+  .card h2 { margin:0 0 6px; font-size:18px; }
+  .card p { margin:0 0 12px; color:var(--muted); }
+  .card ul { margin:0 0 16px; padding-left:18px; font-size:13px; color:var(--muted); }
+  .card code { color:var(--ink); }
+  button { font:inherit; border:0; border-radius:8px; padding:10px 16px; cursor:pointer; background:var(--accent); color:#fff; }
+  button.ghost { background:transparent; color:var(--ink); border:1px solid var(--line); }
+  button.danger { background:var(--danger); }
+  button:disabled { opacity:.5; cursor:default; }
+  #call { display:none; }
+  .bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:16px; }
+  .bar h2 { margin:0; font-size:18px; flex:1; }
+  .pill { font-size:13px; padding:4px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
+  .pill.speaking { color:var(--accent); border-color:var(--accent); }
+  .pill.listening { color:var(--ok); border-color:var(--ok); }
+  #log { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; height:60vh; overflow-y:auto; }
+  .msg { max-width:85%; padding:8px 12px; border-radius:10px; margin:6px 0; white-space:pre-wrap; border:1px solid var(--line); }
+  .msg.user { background:var(--user); margin-left:auto; }
+  .msg.agent { background:var(--agent); }
+  .tool { font:12px/1.4 ui-monospace,Menlo,monospace; color:var(--muted); margin:4px 0 4px 8px; word-break:break-word; }
+  .err { color:var(--danger); margin-top:12px; }
+</style>
+</head>
+<body>
+<main>
+  <section id="pick">
+    <h1>Kgen voice support agent</h1>
+    <p class="sub">Pick an agent and talk to it. Hindi, English or Hinglish. Use headphones.</p>
+    <div class="grid">
+      <div class="card">
+        <h2>Kgen Bank</h2>
+        <p>Block cards, transactions, disputes, replacement cards, policy questions.</p>
+        <ul>
+          <li>Ravi: <code>9876543210</code>, DOB 14 Mar 1988 (lost debit 4421)</li>
+          <li>Arjun: <code>9988776655</code>, DOB 25 Dec 1979 (duplicate charge)</li>
+          <li>Priya: <code>9123456780</code>, DOB 2 Jul 1992 (temp-blocked card)</li>
+        </ul>
+        <button data-domain="bank">Start bank agent</button>
+      </div>
+      <div class="card">
+        <h2>Kgen Hospital</h2>
+        <p>Bill, insurance, discharge status, follow-up appointments for a patient.</p>
+        <ul>
+          <li>Pooja: <code>9811122233</code>, father's DOB 10 May 1956 (billing only)</li>
+          <li>Meera: <code>9833344455</code>, UHID <code>KH100260</code> (full access)</li>
+          <li>Anil: <code>9822233344</code>, own DOB 18 Sep 1970 (insurance query)</li>
+        </ul>
+        <button data-domain="hospital">Start hospital agent</button>
+      </div>
+    </div>
+    <p id="err" class="err"></p>
+  </section>
+
+  <section id="call">
+    <div class="bar">
+      <h2 id="title"></h2>
+      <span id="state" class="pill">connecting</span>
+      <button id="mute" class="ghost">Mute</button>
+      <button id="end" class="danger">End call</button>
+    </div>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+const { Room, RoomEvent, Track } = LivekitClient;
+const $ = (id) => document.getElementById(id);
+let room = null;
+
+function bubble(key, cls) {  // one bubble per transcript segment; interim/final streams overwrite it
+  let el = document.querySelector(`[data-seg="${CSS.escape(key)}"]`);
+  if (!el) {
+    el = document.createElement("div");
+    el.className = `msg ${cls}`;
+    el.dataset.seg = key;
+    $("log").appendChild(el);
+  }
+  return el;
+}
+const scroll = () => { $("log").scrollTop = $("log").scrollHeight; };
+
+function setState(s) {
+  $("state").textContent = s;
+  $("state").className = `pill ${s}`;
+}
+
+async function start(domain) {
+  $("err").textContent = "";
+  document.querySelectorAll("[data-domain]").forEach((b) => (b.disabled = true));
+  try {
+    const res = await fetch(`/token?domain=${domain}`);
+    if (!res.ok) throw new Error(`token: ${res.status}`);
+    const { url, token } = await res.json();
+
+    room = new Room({ adaptiveStream: true, dynacast: true });
+    room.on(RoomEvent.TrackSubscribed, (track) => {
+      if (track.kind === Track.Kind.Audio) document.body.appendChild(track.attach());
+    });
+    room.on(RoomEvent.ParticipantAttributesChanged, (attrs, p) => {
+      if (attrs["lk.agent.state"]) setState(attrs["lk.agent.state"]);
+    });
+    room.on(RoomEvent.Disconnected, stop);
+
+    room.registerTextStreamHandler("lk.transcription", async (reader, who) => {
+      const a = reader.info.attributes || {};
+      const mine = who.identity === room.localParticipant.identity;
+      const el = bubble(a["lk.segment_id"] || reader.info.id, mine ? "user" : "agent");
+      let text = "";
+      try {
+        for await (const chunk of reader) { text += chunk; el.textContent = text; scroll(); }
+      } catch (e) { console.warn("transcript stream failed", e); }
+    });
+    room.registerTextStreamHandler("tools", async (reader) => {
+      try {
+        for (const t of JSON.parse(await reader.readAll())) {
+          const el = document.createElement("div");
+          el.className = "tool";
+          el.textContent = `⚙ ${t.name}(${t.args}) → ${t.output}`;
+          $("log").appendChild(el);
+        }
+        scroll();
+      } catch (e) { console.warn("tools stream failed", e); }
+    });
+
+    await room.connect(url, token);
+    await room.localParticipant.setMicrophoneEnabled(true);
+    $("title").textContent = domain === "bank" ? "Kgen Bank" : "Kgen Hospital";
+    $("log").innerHTML = "";
+    $("pick").style.display = "none";
+    $("call").style.display = "block";
+    setState("waiting for agent");
+  } catch (e) {
+    $("err").textContent = `Could not start: ${e.message}. Is "uv run agent.py dev" running?`;
+    await stop();
+  }
+}
+
+async function stop() {
+  const r = room;
+  room = null;
+  if (r) await r.disconnect();
+  document.querySelectorAll("audio").forEach((a) => a.remove());
+  document.querySelectorAll("[data-domain]").forEach((b) => (b.disabled = false));
+  $("mute").textContent = "Mute";
+  $("call").style.display = "none";
+  $("pick").style.display = "block";
+}
+
+document.querySelectorAll("[data-domain]").forEach((b) => b.addEventListener("click", () => start(b.dataset.domain)));
+$("end").addEventListener("click", stop);
+$("mute").addEventListener("click", async () => {
+  const on = room.localParticipant.isMicrophoneEnabled;
+  await room.localParticipant.setMicrophoneEnabled(!on);
+  $("mute").textContent = on ? "Unmute" : "Mute";
+});
+</script>
+</body>
+</html>
